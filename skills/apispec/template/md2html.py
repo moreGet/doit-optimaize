@@ -41,11 +41,12 @@ def _parse_args(argv: list[str]):
     parser.add_argument("src", type=Path, help="원본 마크다운")
     parser.add_argument("out", type=Path, help="생성할 HTML")
     parser.add_argument("--rel-prefix", default=None,
-                        help="원문의 상대 링크에 붙일 접두사 (기본: 원본과 출력의 위치로 자동 계산)")
-    parser.add_argument("--subtitle", default="",
-                        help="헤더 제목 아래 작게 붙는 라벨 (예: 조직 · 서비스명)")
-    parser.add_argument("--mark", default="API",
-                        help="헤더 좌측 사각 배지 문구 (2~3글자 권장)")
+                        help="원문의 상대 링크에 붙일 접두사. auto 는 원본과 출력의 위치로 계산한다(기본). "
+                             "생략하면 기존 출력의 값을 잇는다")
+    parser.add_argument("--subtitle", default=None,
+                        help="헤더 제목 아래 작게 붙는 라벨 (예: 조직 · 서비스명). 생략하면 기존 출력의 값을 잇는다")
+    parser.add_argument("--mark", default=None,
+                        help="헤더 좌측 사각 배지 문구 (2~3글자 권장, 기본 API). 생략하면 기존 출력의 값을 잇는다")
     parser.add_argument("--check", action="store_true",
                         help="파일을 쓰지 않고, 출력이 최신인지와 문서 문제를 검사한다")
     return parser.parse_args(argv)
@@ -66,7 +67,7 @@ DELIM = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
 #   ### 대시보드 통계 — `GET /admin/dashboard/stats`     (뒤쪽)
 #   ### GET/HEAD `/files/{id}` · ### [PUT] /c · ### GET https://host/path
 EP_IN_HEADING = re.compile(
-    r"\b(" + _M + r"(?:\s*[/,·|]\s*" + _M + r")*)\b\]?\s+`?(?:https?://[^/\s`]+)?(/[^\s`,)]*)")
+    r"\b(" + _M + r"(?:\s*[/,·|]\s*" + _M + r"){0,6})\b\]?\s+`?(?:https?://[^/\s`]+)?(/[^\s`,)]*)")
 # 본문 제목의 메서드 칩은 "(번호) 메서드 …" 로 시작할 때만 붙인다 — 뒤쪽 메서드까지 칩으로 빼면
 # 제목 문장이 끊어진다.
 EP_LEADING = re.compile(r"^((?:\d+\.)*\d+(?:-\d+)?\.?)?\s*(?:`(" + _M + r")`|\[(" + _M + r")\]|(" + _M + r"))\s+(.*)$")
@@ -87,9 +88,11 @@ class Context:
         self.rel_prefix = rel_prefix
         self.code_id = 0
         self.slugs: dict[str, int] = {}
+        self.explicit: set[str] = set()    # <a id> 로 직접 단 앵커
         self.unclaimed: set[str] = set()   # 미리 배정했지만 아직 출력하지 않은 앵커
         self.quoting = 0                    # 인용문 안의 제목은 본문 제목의 앵커를 가져가지 않는다
         self.warnings: list[str] = []
+        self.notes: list[str] = []          # 알리기만 하고 --check 를 실패시키지 않는다
 
     def unique(self, base: str) -> str:
         """GitHub 처럼 같은 제목의 두 번째부터 -1, -2 를 붙인다."""
@@ -133,23 +136,34 @@ def closes(line: str, mark: str) -> bool:
     return len(t) >= len(mark) and set(t) == {mark[0]}
 
 
-def strip_comments(lines: list[str]) -> list[str]:
+def unquote_line(line: str) -> tuple[str, bool]:
+    """앞의 인용·목록 표시를 벗긴 본문과, 인용 안의 줄인지 여부."""
+    m = re.match(r"^\s*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]?)+", line)
+    return (line[m.end():], ">" in m.group(0)) if m else (line, False)
+
+
+def strip_comments(lines: list[str], notes: list[str]) -> list[str]:
     """펜스·코드 스팬 밖의 HTML 주석을 지운다. GitHub 에서는 안 보이므로 작성자가 모른 채
     내부 메모를 대외 문서로 내보내게 된다."""
     out: list[str] = []
-    mark, inside = "", False
+    mark, quoted, inside, began, skipped = "", False, False, 0, False
     last_close = max((i for i, ln in enumerate(lines) if "-->" in ln), default=-1)
     for idx, line in enumerate(lines):
+        body, in_quote = unquote_line(line)
         if not inside:
+            if mark and quoted and not in_quote:
+                mark = ""                    # 인용이 끝나면 그 안의 펜스도 끝난다
             if mark:
                 out.append(line)
-                if closes(line, mark):
+                if closes(body if quoted else line, mark):
                     mark = ""
                 continue
-            mark = opens(line, in_list=True)
+            mark, quoted = opens(body), in_quote
             if mark:
                 out.append(line)
                 continue
+        elif HEADING.match(line) or opens(line):
+            skipped = True
         kept, pos, touched = "", 0, inside
         while pos < len(line):
             if inside:
@@ -157,6 +171,9 @@ def strip_comments(lines: list[str]) -> list[str]:
                 if end < 0:
                     break
                 pos, inside = end + 3, False
+                if skipped:
+                    notes.append(f"HTML 주석이 제목이나 코드펜스를 포함해 {idx - began + 1}줄을 지움 "
+                                 f"(의도한 것이 아니면 닫는 --> 를 확인): {lines[began].strip()[:40]}")
                 continue
             m = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)|<!--").search(line, pos)
             if not m:
@@ -171,6 +188,7 @@ def strip_comments(lines: list[str]) -> list[str]:
                 break
             kept += line[pos:m.start()]
             pos, inside, touched = m.end(), True, True
+            began, skipped = idx, False
         if not touched or kept.strip():
             out.append(kept)
     return out
@@ -219,7 +237,7 @@ def plain(text: str) -> str:
 
     s = CODE_SPAN.sub(keep, text)
     s = LINK.sub(r"\1", s)
-    s = re.sub(r"</?[a-zA-Z][^>]*>", "", s)
+    s = re.sub(r"</?(?:br|b|a)\b[^>]*>", "", s, flags=re.I)   # 그 밖의 <단어> 는 본문처럼 글자다
     s = re.sub(r"\*\*([^*]*)\*\*", r"\1", s)
     s = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", s)
     return re.sub(r"\x00(\d+)\x00", lambda m: codes[int(m.group(1))], s).strip()
@@ -250,7 +268,7 @@ def norm_path(path: str) -> str:
     경로 변수 이름은 문서마다 다르게 적히므로({id} vs {shareId}) 자리표시자로 접는다."""
     p = path.strip().strip("`").split("?")[0].rstrip("/")
     p = re.sub(r"(?<=/):\w+", "{}", p)
-    p = re.sub(r"\{[^}]*\}", "{}", p)
+    p = re.sub(r"\{[^}]*\}|<[^>]*>", "{}", p)
     return p.lower()
 
 
@@ -294,6 +312,18 @@ def inline(text: str, ctx: Context) -> str:
     text = CODE_SPAN.sub(code, text)
     text = re.sub(r"\\([!-/:-@\[-`{-~])", lambda m: stash(html.escape(m.group(1))), text)
 
+    # 직접 단 앵커(<a id="x"></a>)는 내부 링크의 도착점으로 살린다.
+    def explicit(m: re.Match) -> str:
+        name = html.unescape(m.group(1).strip("\"'"))
+        if not name or name in ctx.slugs:    # 바로 아래 제목이 이미 같은 앵커를 갖는 경우가 흔하다
+            return ""
+        ctx.slugs[name] = 0
+        ctx.explicit.add(name)
+        return stash(f'<span id="{html.escape(name, quote=True)}"></span>')
+
+    text = re.sub(r"""<a\s+(?:id|name)\s*=\s*("[^"<>\x00]*"|'[^'<>\x00]*')"""
+                  r"""(?:\s+(?:id|name)\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))?\s*(?:/>|>\s*</a>)""", explicit, text)
+
     # 2) 링크는 이스케이프 전에 분리한다 — 뒤로 미루면 주소의 & 가 두 번 이스케이프된다.
     #    라벨은 자리에 남겨 강조 등 이후 처리를 그대로 받게 한다.
     def anchor(href: str, label: str) -> str:
@@ -326,14 +356,38 @@ def inline(text: str, ctx: Context) -> str:
     #    리터럴 꺾쇠가 있어서 무조건 통과시키면 태그로 먹힌다. <b> 는 짝이 맞을 때만 태그다.
     text = html.escape(text, quote=False)
     text = re.sub(r"&lt;br\s*/?&gt;", "<br>", text, flags=re.I)
-    text = re.sub(r"&lt;b&gt;(.*?)&lt;/b&gt;", r"<b>\1</b>", text, flags=re.I)
     text = re.sub(r"&amp;(#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);", r"&\1;", text)
+    plain_text = text
+    text = re.sub(r"&lt;b&gt;((?:(?!&lt;b&gt;).)*?)&lt;/b&gt;", r"<b>\1</b>", text, flags=re.I)
+    bold_only = text
 
+    # 안쪽에 같은 기호를 허용하지 않아야 기호가 수천 번 반복된 줄에서도 느려지지 않는다.
     text = re.sub(r"\*\*\*(?=\S)([^*]+)(?<=\S)\*\*\*", r"<strong><em>\1</em></strong>", text)
-    text = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"<strong>\1</strong>", text)
+    # 기울임 안의 맨 앞·맨 끝이 굵게인 경우: ***가** 나*, *가 **나***
+    text = re.sub(r"(?<!\*)\*\*\*(?=\S)([^*]+)(?<=\S)\*\*(?!\*)([^*]+)(?<=\S)\*(?!\*)",
+                  r"<em><strong>\1</strong>\2</em>", text)
+    text = re.sub(r"(?<![\w*])\*(?=\S)([^*]+)\*\*(?=\S)([^*]+)(?<=\S)\*\*\*(?!\*)",
+                  r"<em>\1<strong>\2</strong></em>", text)
+    text = re.sub(r"(?<!\*)\*\*(?=\S)((?:(?!\*\*(?!\*)).)+)(?<=\S)\*\*(?!\*)", r"<strong>\1</strong>", text)
+    text = re.sub(r"~~(?=\S)((?:(?!~~).)+)(?<=\S)~~", r"<del>\1</del>", text)
+    no_italic = text
     text = re.sub(r"(?<![\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![\w*])", r"<em>\1</em>", text)
-    text = re.sub(r"~~(?=\S)(.+?)(?<=\S)~~", r"<del>\1</del>", text)
-    return restore(text)
+    # '<b>a **b</b> c**' 처럼 서식이 엇갈리면 깨진 태그 대신 덜 꾸민 쪽을 쓴다.
+    for candidate in (text, no_italic, bold_only):
+        result = restore(candidate)
+        if nested_well(result):
+            return result
+    return restore(plain_text)
+
+
+def nested_well(fragment: str) -> bool:
+    stack: list[str] = []
+    for close, tag in re.findall(r"<(/?)(a|b|strong|em|del|code|span)\b[^>]*>", fragment):
+        if not close:
+            stack.append(tag)
+        elif not stack or stack.pop() != tag:
+            return False
+    return not stack
 
 
 # ── 블록 ─────────────────────────────────────────────────────────────────────
@@ -398,7 +452,11 @@ class Renderer:
             if line.strip() and "](#" not in line:
                 # '- 1부' 처럼 하위 항목에만 링크가 있는 묶음 제목은 목차의 일부다
                 nxt = self.lines[end + 1] if end + 1 < len(self.lines) else ""
-                if not (ITEM.match(line) and "](#" in nxt and width(nxt) > width(line)):
+                group = ITEM.match(line) and "](#" in nxt and width(nxt) > width(line)
+                # 한 항목이 두 줄로 나뉜 경우의 둘째 줄
+                wrapped = (end > self.i + 1 and self.lines[end - 1].strip() and width(line) > 0
+                           and not self.starts_block(end))
+                if not group and not wrapped:
                     break
             end += 1
         if not "".join(self.lines[self.i + 1:end]).strip():
@@ -426,7 +484,6 @@ class Renderer:
             slug = self.ctx.unique(slugify(raw))
         slug = html.escape(slug, quote=True)
         self.i += 1
-        rendered = self.inline(raw)
 
         # "3.2.6 POST `/decrypt/...` — 결재 승인" 형태면 메서드를 칩으로 뽑아낸다.
         m = EP_LEADING.match(raw)
@@ -434,6 +491,8 @@ class Renderer:
             num, method, rest = m.group(1) or "", m.group(2) or m.group(3) or m.group(4), m.group(5)
             prefix = f'<span class="hnum">{num}</span> ' if num else ""
             rendered = prefix + f'<span class="chip m-{method.lower()}">{method}</span> ' + self.inline(rest)
+        else:
+            rendered = self.inline(raw)
 
         self.out.append(
             f'<h{level} id="{slug}" class="h{level}">'
@@ -656,7 +715,7 @@ def cells(row: str) -> list[str]:
 
 
 # ── 좌측 패널: 엔드포인트 색인 표 읽기 ────────────────────────────────────────
-def scan_index(lines: list[str]) -> tuple[list[dict], bool]:
+def scan_index(lines: list[str], warnings: list[str]) -> tuple[list[dict], bool]:
     """'엔드포인트 색인 / 전체 목록' 섹션의 표를 좌측 패널 항목으로 바꾼다.
 
     제목에 메서드를 적지 않는 문서(섹션은 '## 4. 요청 ID 기반 다운로드', 메서드는 표에만)가
@@ -677,7 +736,9 @@ def scan_index(lines: list[str]) -> tuple[list[dict], bool]:
             if i < done and not mask[i] and "|" in lines[i] and i not in found:
                 block.append(lines[i].strip())
                 continue
-            parsed = parse_index_table(block, group)
+            unread: list[str] = []
+            parsed = parse_index_table(block, group, unread)
+            warnings.extend(f"색인 행의 경로를 읽지 못함(/ 로 시작해야 한다): {row[:60]}" for row in unread)
             entries.extend(parsed)
             missed |= not parsed and any(re.search(r"\|[\s`*]*" + _M + r"\b", row) for row in block)
             block = []
@@ -719,7 +780,8 @@ def scan_mentions(lines: list[str], slug_at: dict[int, str]) -> dict[str, tuple[
     return result
 
 
-def parse_index_table(rows: list[str], default_group: str = "") -> list[dict]:
+def parse_index_table(rows: list[str], default_group: str = "",
+                      unread: list[str] | None = None) -> list[dict]:
     if len(rows) < 2:
         return []
 
@@ -755,6 +817,8 @@ def parse_index_table(rows: list[str], default_group: str = "") -> list[dict]:
         methods = [t.upper() for t in re.split(r"[^A-Za-z]+", plain(cs[mi])) if t.upper() in METHODS]
         path_m = re.search(r"(?:https?://[^/\s`]+)?(/[^\s`,]*)", plain(cs[pi]))
         if not methods or not path_m:
+            if methods and unread is not None:
+                unread.append(row)
             continue
         anchor = re.search(r"\]\(#([^)\s]+)\)", row)
         label = plain(cs[li]) if li is not None and li < len(cs) else ""
@@ -902,7 +966,16 @@ def inspect(page: str, lines: list[str], index_missed: bool, endpoints: list[dic
     return problems
 
 
-def convert(src: Path, out: Path, args) -> tuple[str, list[str], str]:
+def inherited(out: Path, before: str, default: str) -> str:
+    """옵션을 생략하면 기존 HTML 의 값을 잇는다. 생성기를 프로젝트에 두지 않으므로, 옵션을 기억하는
+    곳은 산출물뿐이다 — 잇지 않으면 다시 만들 때마다 부제가 조용히 사라진다."""
+    if not out.is_file():
+        return default
+    m = re.search(re.escape(before) + r'([^<>"]*)[<"]', out.read_text(encoding="utf-8", errors="replace"))
+    return html.unescape(m.group(1)) if m else default
+
+
+def convert(src: Path, out: Path, args) -> tuple[str, list[str], list[str], str]:
     md = src.read_text(encoding="utf-8-sig").replace("\x00", "")
     lines = md.split("\n")
     if lines[0].strip() == "---":            # front matter
@@ -910,14 +983,17 @@ def convert(src: Path, out: Path, args) -> tuple[str, list[str], str]:
         keys = [ln for ln in lines[1:end] if re.match(r"^[A-Za-z0-9_.\-]+\s*:", ln)]
         if keys and all(ln in keys or re.match(r"^(\s|- |$)", ln) for ln in lines[1:end]):
             lines = lines[end + 1:]
-    lines = strip_comments(lines)
 
-    if args.rel_prefix is None:
+    rel_prefix = args.rel_prefix
+    if rel_prefix is None:
+        rel_prefix = inherited(out, '<meta name="spec-rel-prefix" content="', "auto")
+    if rel_prefix == "auto":
         rel = os.path.relpath(src.resolve().parent, out.resolve().parent).replace(os.sep, "/")
         prefix = "" if rel == "." else rel + "/"
     else:
-        prefix = args.rel_prefix
+        prefix = rel_prefix
     ctx = Context(prefix)
+    lines = strip_comments(lines, ctx.notes)
     found = headings(lines)
     slug_at = {i: ctx.unique(slugify(found[i][1])) for i in sorted(found)}
     ctx.unclaimed = set(slug_at.values())
@@ -931,16 +1007,17 @@ def convert(src: Path, out: Path, args) -> tuple[str, list[str], str]:
         ctx.unclaimed.discard(slug_at[first])
         lines[first] = ""
 
-    index_entries, index_missed = scan_index(lines)
+    index_entries, index_missed = scan_index(lines, ctx.warnings)
     renderer = Renderer(lines, ctx, slug_at=slug_at)
     content = top + renderer.run()
     endpoints = merge_endpoints(index_entries, renderer.endpoints, renderer.heading_paths,
-                                scan_mentions(lines, slug_at), set(slug_at.values()))
+                                scan_mentions(lines, slug_at), set(slug_at.values()) | ctx.explicit)
 
     values = {
         "TITLE": html.escape(title),
-        "SUBTITLE": html.escape(args.subtitle),
-        "MARK": html.escape(args.mark),
+        "SUBTITLE": html.escape(inherited(out, '<div class="blabel">', "") if args.subtitle is None else args.subtitle),
+        "MARK": html.escape(inherited(out, '<div class="mark">', "API") if args.mark is None else args.mark),
+        "RELPREFIX": html.escape(rel_prefix, quote=True),
         "EPNAV": build_epnav(endpoints),
         "TOC": build_toc(renderer.toc),
         "CONTENT": content,
@@ -955,7 +1032,7 @@ def convert(src: Path, out: Path, args) -> tuple[str, list[str], str]:
     unlinked = sum(1 for e in endpoints if not e["slug"])
     summary = (f"{len(renderer.toc)} toc entries, {len(endpoints)} endpoints "
                f"[색인표 {len(index_entries)} · 제목 {len(renderer.endpoints)} · 상세 절 없음 {unlinked}]")
-    return page, problems, summary
+    return page, problems, ctx.notes, summary
 
 
 def main() -> int:
@@ -965,7 +1042,10 @@ def main() -> int:
         print("오류: 원본과 출력이 같은 파일입니다.", file=sys.stderr)
         return 2
     try:
-        page, problems, summary = convert(src, out, args)
+        page, problems, notes, summary = convert(src, out, args)
+    except RecursionError:
+        print(f"오류: {src} 의 목록이나 인용 중첩이 너무 깊습니다.", file=sys.stderr)
+        return 2
     except UnicodeDecodeError:
         print(f"오류: {src} 가 UTF-8 이 아닙니다. UTF-8 로 저장한 뒤 다시 실행하세요.", file=sys.stderr)
         return 2
@@ -985,6 +1065,8 @@ def main() -> int:
         except OSError as e:
             print(f"오류: {out} 에 쓸 수 없습니다 ({e.strerror}).", file=sys.stderr)
             return 2
+    for note in notes:
+        print(f"참고: {note}", file=sys.stderr)
     for problem in problems:
         print(f"경고: {problem}", file=sys.stderr)
     print(f"{'checked' if args.check else 'wrote'} {out} ({len(page):,} chars, {summary}, 경고 {len(problems)}건)")

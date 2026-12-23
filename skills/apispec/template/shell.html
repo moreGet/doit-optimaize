@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="spec-rel-prefix" content="{{RELPREFIX}}">
 <title>{{TITLE}}</title>
 <style>
 :root{
@@ -361,7 +362,7 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
     cssVar: '--ep-w', keyOpen: 'spec.ep', keyWidth: 'spec.epw',
     min: 180, max: 640, def: 300, side: 'left'
   });
-  makePanel({
+  var tocPanel = makePanel({
     aside: 'ui-side', resizer: 'ui-resizer', toggle: 'ui-navToggle', list: '#ui-toc',
     cssVar: '--toc-w', keyOpen: 'spec.nav', keyWidth: 'spec.tocw',
     min: 180, max: 640, def: 300, side: 'right'
@@ -420,6 +421,12 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
     var q = e.target.value.trim().toLowerCase();
     filterToc(q);
     filterEndpoints(q);
+    // 좁은 화면에서는 패널이 닫혀 있어 결과가 안 보인다 — 결과가 있는 쪽을 연다.
+    if (isNarrow()) {
+      var inEp = !!q && !epPanel.empty && epItems.some(function (a) { return !a.classList.contains('hide'); });
+      if (epPanel.show) epPanel.show(inEp);
+      if (tocPanel.show) tocPanel.show(!!q && !inEp);
+    }
   });
 
   // 코드 복사

@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
@@ -142,6 +143,22 @@ class ApiSpec(unittest.TestCase):
         doc = self.build("# 요청\n> ## 요청\n> ## 로그인\n\n## 로그인\n")
         self.assertRegex(doc, r'</blockquote><h2 id="로그인"')
 
+    def test_comment_in_quoted_fence(self):
+        doc = self.build("> ```xml\n> <!-- 예시 -->\n> <!-- 열림\n> ```\n\n본문 <!-- 비밀 --> 끝\n")
+        for word in ("예시", "열림", "본문", "끝"):
+            self.assertIn(word, doc)
+        self.assertNotIn("비밀", doc)
+        self.assertNotIn("비밀", self.build("> ```\n> 닫지 않음\n\n<!-- 비밀 -->\n"))
+
+    def test_comment_swallowing_structure_is_noted(self):
+        self.build("<!-- 메모\n## 절\n본문\n```\nA --> B\n```\n")
+        self.assertIn("참고: HTML 주석이", self.log)
+
+    def test_wrapped_toc_item(self):
+        doc = self.build("## 목차\n- [가](#가) 긴\n  설명 줄\n- [나](#나)\n\n안내\n## 가\n## 나\n")
+        self.assertNotIn("설명 줄", doc)
+        self.assertIn("안내", doc)
+
     def test_toc_keeps_other_content(self):
         doc = self.build("## 목차\n- [가](#가)\n  - [나](#나)\n\n대외비 문서\n\n| 버전 |\n|---|\n| 1.0 |\n## 가\n## 나\n")
         self.assertNotIn("<li>", doc)
@@ -195,6 +212,49 @@ class ApiSpec(unittest.TestCase):
         self.assertEqual(doc.count("<a "), 3)
         self.assertNotRegex(doc, r"<a [^>]*>[^<]*<a ")
 
+    def test_explicit_anchor(self):
+        self.build('<a id="custom"></a>\n### 절\n[x](#custom)\n')
+        self.assertNotIn("죽은", self.log)
+
+    def test_explicit_anchor_variants(self):
+        self.build('<a id="overview"></a>\n## Overview\n### <a name=\'q\'></a>GET `/q`\n### POST <a id="p"/>`/p`\n'
+                   '<a id="s" name="s"></a><a id="s"></a>\n[1](#overview) [2](#q) [3](#s) [4](#p)\n## Base URL\nx\n')
+        self.assertEqual(self.log, "")
+        self.build("## 색인\n| 메서드 | 경로 | 상세 |\n|---|---|---|\n| GET | /u | [보기](#u-detail) |\n"
+                   '## 상세\n<a id="u-detail"></a>\n### 사용자 조회\n')
+        self.assertEqual(self.endpoints(), [("GET", "/u", "u-detail")])
+
+    def test_italic_at_end_of_bold(self):
+        doc = self.build("**중요** 와 **굵게 *기울임*** 그리고 ~~삭제~~\n")
+        self.assertIn("<strong>중요</strong>", doc)
+        self.assertIn("<strong>굵게 <em>기울임</em></strong>", doc)
+        self.assertIn("<del>삭제</del>", doc)
+
+    def test_bold_at_edge_of_italic(self):
+        doc = self.build("**앞** ***주의** 본문*\n\n**뒤** *기울임 **굵게***\n")
+        self.assertIn("<strong>앞</strong> <em><strong>주의</strong> 본문</em>", doc)
+        self.assertIn("<strong>뒤</strong> <em>기울임 <strong>굵게</strong></em>", doc)
+
+    def test_path_variable_styles_merge(self):
+        self.build("## 색인\n| 메서드 | 경로 |\n|---|---|\n| GET | /u/{id} |\n## 상세\n### GET /u/<int:id> 조회\n")
+        self.assertEqual([e[:2] for e in self.endpoints()], [("GET", "/u/{id}")])
+        self.assertTrue(self.endpoints()[0][2])
+
+    def test_crossed_emphasis_stays_valid(self):
+        doc = self.build("<b>a **b</b> c** · ***둘*** · **굵 `x` 게** · ~~지움~~\n\n**가** <b>나</b> ***다*** ~~라~~\n")
+        for tag in ("<strong>가</strong>", "<b>나</b>", "<strong><em>다</em></strong>", "<del>라</del>"):
+            self.assertIn(tag, doc)
+
+    def test_angle_word_in_heading_label(self):
+        self.build("## <id> 규칙\n")
+        self.assertIn('<span class="tlabel">&lt;id&gt; 규칙</span>', self.html)
+
+    def test_repeated_symbols_are_fast(self):
+        n = 20000
+        started = time.monotonic()
+        self.build("\n\n".join(["### " + "GET/" * n, "<b>a" * n, "~~a " * n, "**a " * n, "*" * n, "***a " * n, "*a **b " * n]) + "\n")
+        self.assertLess(time.monotonic() - started, 10)
+
     def test_heading_inside_list(self):
         self.build("- 항목\n  ### 소제목\n\n[x](#소제목)\n")
         self.assertNotIn("죽은", self.log)
@@ -245,6 +305,8 @@ class ApiSpec(unittest.TestCase):
     def test_unread_index_reported(self):
         self.build("## 색인\n| 종류 | 위치 |\n|---|---|\n| GET | /a |\n")
         self.assertIn("읽지 못한 표", self.log)
+        self.build("## 색인\n| 메서드 | 경로 |\n|---|---|\n| GET | users |\n")
+        self.assertIn("경로를 읽지 못함", self.log)
         self.build("## DB 색인\n| 이름 | 열 |\n|---|---|\n| ix | id |\n")
         self.assertEqual(self.log, "")
 
@@ -260,6 +322,23 @@ class ApiSpec(unittest.TestCase):
         (self.dir / "c.md").write_bytes("한글".encode("cp949"))
         r = self.cli(self.dir / "c.md", self.dir / "o.html")
         self.assertEqual(r.returncode, 2)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_options_inherited_from_output(self):
+        self.build("# t\n", "--subtitle", "A & B", "--mark", "X")
+        self.build("# t2\n")
+        self.assertIn('<div class="blabel">A &amp; B</div>', self.html)
+        self.assertIn('<div class="mark">X</div>', self.html)
+        self.assertEqual(self.cli(self.dir / "S.md", self.dir / "docs/S.html", "--check").returncode, 0)
+        self.build("[r](R.md)\n", "--rel-prefix", "https://git.x/")
+        self.assertIn('href="https://git.x/R.md"', self.build("[r](R.md)\n"))
+        self.assertIn('href="../R.md"', self.build("[r](R.md)\n", "--rel-prefix", "auto"))
+        self.build("# t2\n", "--subtitle", "")
+        self.assertIn('<div class="blabel"></div>', self.html)
+
+    def test_too_deep(self):
+        (self.dir / "d.md").write_text(">" * 5000 + " x\n", encoding="utf-8")
+        r = self.cli(self.dir / "d.md", self.dir / "o.html")
         self.assertNotIn("Traceback", r.stderr)
 
     def test_check_mode(self):
