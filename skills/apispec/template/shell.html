@@ -81,13 +81,13 @@ header{flex:none;display:flex;align-items:center;gap:14px;row-gap:10px;flex-wrap
 /* 엔드포인트(좌) | 본문 | 목차(우).
    좌측은 "무엇을 호출하나"(메서드 + 경로), 우측은 "어디에 있나"(문서 구조) — 역할이 다르므로
    한 패널에 섞지 않는다. 본문은 flex:1 이라 양쪽을 줄이면 그만큼 넓어진다. */
-.body{flex:1;display:flex;min-height:0}
+.body{flex:1;display:flex;min-height:0;position:relative}
 main{flex:1;min-width:0;overflow-y:auto;scroll-behavior:smooth}
 .doc{max-width:var(--doc-max,1080px);margin:0 auto;padding:34px 40px 140px}
 
 aside{flex:none;background:var(--bg2);overflow-y:auto;padding:14px 10px 60px}
-aside#nav{width:var(--ep-w,300px);border-right:1px solid var(--line)}
-aside#side{width:var(--toc-w,300px);border-left:1px solid var(--line)}
+aside#ui-nav{width:var(--ep-w,300px);border-right:1px solid var(--line)}
+aside#ui-side{width:var(--toc-w,300px);border-left:1px solid var(--line)}
 aside.hidden{display:none}
 
 /* 드래그 핸들. 실제 잡히는 폭(10px)보다 보이는 선(1px)을 가늘게 둬서
@@ -100,7 +100,7 @@ body.resizing{cursor:col-resize;user-select:none}
 body.resizing main,body.resizing aside{pointer-events:none}
 
 /* ── 좌: 엔드포인트 목록 ── */
-#eplist{display:flex;flex-direction:column;gap:1px}
+#ui-eplist{display:flex;flex-direction:column;gap:1px}
 .epgroup{margin:16px 0 5px;padding:0 9px;font-size:11px;font-weight:700;letter-spacing:.05em;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .epgroup:first-child{margin-top:2px}
 /* 경로는 자르지 않고 접는다 — 꼬리를 잘라내면 `/{id}/request-approve` 와 `/{id}/request-cancel`
@@ -115,7 +115,7 @@ body.resizing main,body.resizing aside{pointer-events:none}
 .epitem.hide,.epgroup.hide{display:none}
 
 /* ── 우: 목차 ── */
-#toc{display:flex;flex-direction:column;gap:1px}
+#ui-toc{display:flex;flex-direction:column;gap:1px}
 .tocitem{display:flex;align-items:center;gap:7px;padding:5px 10px;border-radius:8px;color:var(--text2);font-size:13px;line-height:1.4;text-decoration:none}
 .tocitem:hover{background:var(--hover);color:var(--text);text-decoration:none}
 .tocitem.active{background:var(--accent-bg);color:var(--text);font-weight:600}
@@ -141,6 +141,7 @@ p{margin:12px 0}
 ul,ol{margin:12px 0;padding-left:24px}
 li{margin:5px 0}
 li>ul,li>ol{margin:5px 0}
+li>p{margin:6px 0}
 code{font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.875em;background:var(--code-bg);border:1px solid var(--line2);padding:1px 5px;border-radius:5px;white-space:nowrap}
 strong{font-weight:650}
 
@@ -150,6 +151,7 @@ strong{font-weight:650}
 .m-put{color:var(--m-put);background:var(--m-put-bg)}
 .m-patch{color:var(--m-patch);background:var(--m-patch-bg)}
 .m-delete{color:var(--m-delete);background:var(--m-delete-bg)}
+.m-head,.m-options{color:var(--text2);background:var(--sunk)}
 
 .tablewrap{overflow-x:auto;margin:16px 0;border:1px solid var(--line);border-radius:11px;background:var(--panel);box-shadow:var(--shadow)}
 table{border-collapse:collapse;width:100%;font-size:13.5px}
@@ -179,7 +181,7 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
 .toast.show{opacity:1}
 
 @media (max-width:1000px){
-  aside{position:fixed;inset:57px 0 0 0;width:100%!important;z-index:30}
+  aside{position:absolute;inset:0;width:100%!important;z-index:30}
   .resizer{display:none}
   .doc{padding:24px 18px 120px}
 }
@@ -204,29 +206,29 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
     </div>
     <div class="searchbox">
       <span>🔍</span>
-      <input id="search" type="search" placeholder="검색 (경로 · 제목)" autocomplete="off">
+      <input id="ui-search" type="search" placeholder="검색 (경로 · 제목)" autocomplete="off">
     </div>
     <div class="spacer"></div>
-    <div class="seg" id="tone">
+    <div class="seg" id="ui-tone">
       <button data-tone="" aria-pressed="true" type="button">기본</button>
       <button data-tone="clay" aria-pressed="false" type="button">clay</button>
     </div>
-    <button class="btn iconbtn" id="theme" title="다크 / 라이트" type="button">◐</button>
-    <button class="btn" id="print" type="button">인쇄</button>
-    <button class="btn" id="epToggle" title="엔드포인트 패널 접기/펼치기" type="button" aria-expanded="true">엔드포인트 ☰</button>
-    <button class="btn" id="navToggle" title="목차 패널 접기/펼치기" type="button" aria-expanded="true">목차 ☰</button>
+    <button class="btn iconbtn" id="ui-theme" title="다크 / 라이트" type="button">◐</button>
+    <button class="btn" id="ui-print" type="button">인쇄</button>
+    <button class="btn" id="ui-epToggle" title="엔드포인트 패널 접기/펼치기" type="button" aria-expanded="true">엔드포인트 ☰</button>
+    <button class="btn" id="ui-navToggle" title="목차 패널 접기/펼치기" type="button" aria-expanded="true">목차 ☰</button>
   </header>
   <div class="body">
-    <aside id="nav">{{EPNAV}}<div class="navempty" id="epempty">일치하는 엔드포인트가 없습니다.</div></aside>
-    <div class="resizer" id="epresizer" role="separator" aria-orientation="vertical"
+    <aside id="ui-nav">{{EPNAV}}<div class="navempty" id="ui-epempty">일치하는 엔드포인트가 없습니다.</div></aside>
+    <div class="resizer" id="ui-epresizer" role="separator" aria-orientation="vertical"
          tabindex="0" title="드래그해서 너비 조절 (더블클릭: 기본값)"></div>
-    <main id="main"><div class="doc">{{CONTENT}}</div></main>
-    <div class="resizer" id="resizer" role="separator" aria-orientation="vertical"
+    <main id="ui-main"><div class="doc">{{CONTENT}}</div></main>
+    <div class="resizer" id="ui-resizer" role="separator" aria-orientation="vertical"
          tabindex="0" title="드래그해서 너비 조절 (더블클릭: 기본값)"></div>
-    <aside id="side">{{TOC}}<div class="navempty" id="empty">일치하는 항목이 없습니다.</div></aside>
+    <aside id="ui-side">{{TOC}}<div class="navempty" id="ui-empty">일치하는 항목이 없습니다.</div></aside>
   </div>
 </div>
-<div class="toast" id="toast">복사했습니다</div>
+<div class="toast" id="ui-toast">복사했습니다</div>
 <script>
 (function () {
   var root = document.documentElement;
@@ -242,12 +244,12 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
   if (tone) root.dataset.tone = tone;
   syncTone();
 
-  document.getElementById('theme').addEventListener('click', function () {
+  document.getElementById('ui-theme').addEventListener('click', function () {
     root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
     store.set('spec.theme', root.dataset.theme);
   });
 
-  document.getElementById('tone').addEventListener('click', function (e) {
+  document.getElementById('ui-tone').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-tone]');
     if (!b) return;
     var t = b.dataset.tone;
@@ -258,15 +260,17 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
 
   function syncTone() {
     var cur = root.dataset.tone || '';
-    document.querySelectorAll('#tone button').forEach(function (b) {
+    document.querySelectorAll('#ui-tone button').forEach(function (b) {
       b.setAttribute('aria-pressed', String(b.dataset.tone === cur));
     });
   }
 
-  document.getElementById('print').addEventListener('click', function () { window.print(); });
+  document.getElementById('ui-print').addEventListener('click', function () { window.print(); });
 
   // ── 좌·우 패널: 접기 + 폭 조절 ──
   // 두 패널의 동작이 같으므로 한 벌로 만들고 방향(side)만 다르게 준다.
+  var panels = [];
+  function isNarrow() { return window.innerWidth <= 1000; }
   function makePanel(opts) {
     var aside = document.getElementById(opts.aside);
     var resizer = document.getElementById(opts.resizer);
@@ -281,14 +285,26 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
       return api;
     }
 
-    function setOpen(open) {
+    function show(open) {
       aside.classList.toggle('hidden', !open);
       resizer.classList.toggle('hidden', !open);
       toggle.setAttribute('aria-expanded', String(open));
-      store.set(opts.keyOpen, open ? '1' : '0');
     }
-    setOpen(store.get(opts.keyOpen, '1') !== '0');
-    toggle.addEventListener('click', function () { setOpen(aside.classList.contains('hidden')); });
+    api.show = show;
+    // 좁은 화면에서는 패널이 본문을 덮으므로 닫은 채 시작하고, 한 번에 하나만 연다.
+    // 화면이 좁아 임시로 여닫은 것은 취향으로 기억하지 않는다.
+    show(!isNarrow() && store.get(opts.keyOpen, '1') !== '0');
+    toggle.addEventListener('click', function () {
+      var open = aside.classList.contains('hidden');
+      if (isNarrow()) panels.forEach(function (p) { if (p !== api && p.show) p.show(false); });
+      else store.set(opts.keyOpen, open ? '1' : '0');
+      show(open);
+    });
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(max-width:1000px)');
+      var refit = function () { show(!isNarrow() && store.get(opts.keyOpen, '1') !== '0'); };
+      if (mq.addEventListener) mq.addEventListener('change', refit);
+    }
 
     function setWidth(px) {
       var w = Math.max(opts.min, Math.min(opts.max, Math.round(px)));
@@ -333,23 +349,20 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
     });
 
     // 좁은 화면에서는 패널이 전체를 덮으므로, 항목을 고르면 닫고 본문으로 보낸다.
-    // (여기서는 setOpen 을 쓰지 않는다 — 화면이 좁아 임시로 닫은 것을 취향으로 기억하면 안 된다.)
     aside.addEventListener('click', function (e) {
-      if (e.target.closest('a[data-slug]') && window.innerWidth <= 1000) {
-        aside.classList.add('hidden');
-        resizer.classList.add('hidden');
-      }
+      if (e.target.closest('a[data-slug]') && isNarrow()) show(false);
     });
+    panels.push(api);
     return api;
   }
 
   var epPanel = makePanel({
-    aside: 'nav', resizer: 'epresizer', toggle: 'epToggle', list: '#eplist',
+    aside: 'ui-nav', resizer: 'ui-epresizer', toggle: 'ui-epToggle', list: '#ui-eplist',
     cssVar: '--ep-w', keyOpen: 'spec.ep', keyWidth: 'spec.epw',
     min: 180, max: 640, def: 300, side: 'left'
   });
   makePanel({
-    aside: 'side', resizer: 'resizer', toggle: 'navToggle', list: '#toc',
+    aside: 'ui-side', resizer: 'ui-resizer', toggle: 'ui-navToggle', list: '#ui-toc',
     cssVar: '--toc-w', keyOpen: 'spec.nav', keyWidth: 'spec.tocw',
     min: 180, max: 640, def: 300, side: 'right'
   });
@@ -359,8 +372,8 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
   var tocItems = Array.prototype.slice.call(document.querySelectorAll('.tocitem'));
   var epItems = Array.prototype.slice.call(document.querySelectorAll('.epitem'));
   var epGroups = Array.prototype.slice.call(document.querySelectorAll('.epgroup'));
-  var tocEmpty = document.getElementById('empty');
-  var epEmpty = document.getElementById('epempty');
+  var tocEmpty = document.getElementById('ui-empty');
+  var epEmpty = document.getElementById('ui-epempty');
 
   function filterToc(q) {
     if (!q) {
@@ -403,14 +416,14 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
     epEmpty.style.display = shown ? 'none' : 'block';
   }
 
-  document.getElementById('search').addEventListener('input', function (e) {
+  document.getElementById('ui-search').addEventListener('input', function (e) {
     var q = e.target.value.trim().toLowerCase();
     filterToc(q);
     filterEndpoints(q);
   });
 
   // 코드 복사
-  var toast = document.getElementById('toast');
+  var toast = document.getElementById('ui-toast');
   document.addEventListener('click', function (e) {
     var b = e.target.closest('.copy');
     if (!b) return;
@@ -436,13 +449,13 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
 
   // 스크롤 스파이 — 화면 상단을 지난 마지막 제목을 양쪽 패널에서 함께 활성화한다.
   var slugs = {{TOCDATA}};
-  var links = {};
+  var links = Object.create(null);  // 제목이 'Constructor' 여도 프로토타입과 섞이지 않게
   document.querySelectorAll('a[data-slug]').forEach(function (a) {
     (links[a.dataset.slug] = links[a.dataset.slug] || []).push(a);
   });
   var targets = slugs.map(function (s) { return document.getElementById(s); }).filter(Boolean);
   var active = null;
-  var main = document.getElementById('main');
+  var main = document.getElementById('ui-main');
   var ticking = false;
   function reveal(a) {
     var pane = a.closest('aside');
@@ -471,7 +484,7 @@ pre.code code{background:none;border:0;padding:0;white-space:pre;font-size:inher
   document.addEventListener('keydown', function (e) {
     if (e.key === '/' && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
       e.preventDefault();
-      document.getElementById('search').focus();
+      document.getElementById('ui-search').focus();
     }
   });
 })();
